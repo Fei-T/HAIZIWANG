@@ -1,165 +1,242 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as NativeApp } from '@capacitor/app';
 import { useI18n } from './i18n/index.jsx';
 import { gameReducer, initialState } from './game/reducer.js';
-import { DEFAULT_QUESTION_COUNT, QUESTION_COUNTS } from './game/levels.js';
-import { readJSON, writeJSON } from './game/storage.js';
-import {
-  DEFAULT_REWARDS, DEFAULT_PENALTIES, migrateLegacyDefaults,
-  loadCustomRewards, loadCustomPenalties, saveRewards, savePenalties,
-  loadRecords, saveRecords, clearRecords,
-} from './game/content.js';
 import { Background } from './components/ui.jsx';
 import MenuScreen from './screens/MenuScreen.jsx';
-import DuoSetupScreen from './screens/DuoSetupScreen.jsx';
-import PlayingScreen from './screens/PlayingScreen.jsx';
-import HandoverScreen from './screens/HandoverScreen.jsx';
-import ResultScreen from './screens/ResultScreen.jsx';
+import SubjectMapScreen from './screens/SubjectMapScreen.jsx';
+import SubjectPlayingScreen from './screens/SubjectPlayingScreen.jsx';
+import SubjectResultScreen from './screens/SubjectResultScreen.jsx';
+import PuzzleScreen from './screens/PuzzleScreen.jsx';
+import RewardScreen from './screens/RewardScreen.jsx';
 import SettingsScreen from './screens/SettingsScreen.jsx';
 import ParentGateScreen from './screens/ParentGateScreen.jsx';
+import { getSubject, findLevel } from './game/subjects.js';
 import { hasPin } from './game/parentLock.js';
-
-const FEEDBACK_MS = { correct: 900, wrong: 2000 };
-
-// Weak devices get a static background (no floating symbols)
-const isLowEndDevice = () => (navigator.hardwareConcurrency || 4) <= 2 || (navigator.deviceMemory || 4) <= 2;
-
-const loadQuestionCount = () => {
-  const stored = Number(readJSON('numberOfQuestions', DEFAULT_QUESTION_COUNT));
-  return QUESTION_COUNTS.includes(stored) ? stored : DEFAULT_QUESTION_COUNT;
-};
+import {
+  loadSave, persistSave, ensureDaily, resetSave, onLevelPassed,
+  markPiecePlaced, issueCoupon, confirmCash, confirmCoupon,
+} from './game/rewards.js';
 
 export default function App() {
-  const { lang } = useI18n();
   const [state, dispatch] = useReducer(gameReducer, initialState);
-  const [questionCount, setQuestionCount] = useState(loadQuestionCount);
-  const [customRewards, setCustomRewards] = useState(() => { migrateLegacyDefaults(); return loadCustomRewards(); });
-  const [customPenalties, setCustomPenalties] = useState(loadCustomPenalties);
-  const [records, setRecords] = useState(loadRecords);
-  const [duoPlayers, setDuoPlayers] = useState([{ name: '', level: 1 }, { name: '', level: 1 }]);
-  const [lastStart, setLastStart] = useState(null);
+  const [save, setSave] = useState(loadSave);
+  const [lastNewPiece, setLastNewPiece] = useState(false);
   const [installPrompt, setInstallPrompt] = useState(null);
-  // Parent gate in front of the settings: 'setup' (no PIN yet), 'unlock' or 'change'
   const [gateMode, setGateMode] = useState('unlock');
   const [pinNotice, setPinNotice] = useState(false);
-  const lite = useMemo(isLowEndDevice, []);
 
-  const rewards = customRewards ?? DEFAULT_REWARDS[lang];
-  const penalties = customPenalties ?? DEFAULT_PENALTIES[lang];
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const gateActionRef = useRef(null);
+  const appliedRoundRef = useRef(null);
+  const lastSubjectRef = useRef({ subjectId: 'chinese', levelId: 'l01' });
+  const screenRef = useRef(state.screen);
+  screenRef.current = state.screen;
+  const legacyRef = useRef({ rewards: [], penalties: [], records: {} });
 
-  const start = useCallback((mode, players) => {
-    setLastStart({ mode, players });
-    dispatch({ type: 'START', mode, players, perPlayer: questionCount, now: Date.now() });
-  }, [questionCount]);
-
-  const goMenu = useCallback(() => dispatch({ type: 'NAVIGATE', screen: 'menu' }), []);
-
-  // After an answer: show feedback briefly, then continue
-  const { game } = state;
-  const rewardsRef = useRef({ rewards, penalties, records });
-  rewardsRef.current = { rewards, penalties, records };
+  // 跨零点自动重置今日拼片和闯关计数
   useEffect(() => {
-    if (!game?.feedback) return undefined;
-    const delay = game.feedback.isCorrect ? FEEDBACK_MS.correct : FEEDBACK_MS.wrong;
-    const id = setTimeout(() => dispatch({ type: 'ADVANCE', now: Date.now(), ...rewardsRef.current }), delay);
-    return () => clearTimeout(id);
-  }, [game?.feedback]);
+    setSave((prev) => ensureDaily(prev));
+    const onVisible = () => { if (!document.hidden) setSave((prev) => ensureDaily(prev)); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
 
-  // Persist records of a finished solo round
-  useEffect(() => {
-    if (state.result?.records) {
-      setRecords(state.result.records);
-      saveRecords(state.result.records);
-    }
-  }, [state.result]);
+  useEffect(() => { persistSave(save); }, [save]);
 
-  // PWA install prompt (browser only)
+  // PWA 安装提示
   useEffect(() => {
     const onPrompt = (e) => { e.preventDefault(); setInstallPrompt(e); };
     window.addEventListener('beforeinstallprompt', onPrompt);
     return () => window.removeEventListener('beforeinstallprompt', onPrompt);
   }, []);
 
-  // Android back button: leave the current screen, exit the app only from the menu
-  const screenRef = useRef(state.screen);
-  screenRef.current = state.screen;
+  // 答完一题后延迟进入下一题 / 结算
+  useEffect(() => {
+    const game = state.game;
+    if (!game?.feedback) return undefined;
+    const isSubject = game.mode === 'subject';
+    const delay = isSubject
+      ? (game.feedback.isCorrect ? 800 : 1700)
+      : (game.feedback.isCorrect ? 900 : 2000);
+    const id = setTimeout(() => {
+      if (isSubject) dispatch({ type: 'ADVANCE_SUBJECT', now: Date.now() });
+      else dispatch({ type: 'ADVANCE', now: Date.now(), ...legacyRef.current });
+    }, delay);
+    return () => clearTimeout(id);
+  }, [state.game?.feedback]);
+
+  // 结算后发拼片、记过关数、判断 1 元资格
+  useEffect(() => {
+    const result = state.result;
+    if (result?.mode !== 'subject' || !result.roundId || appliedRoundRef.current === result.roundId) return;
+    appliedRoundRef.current = result.roundId;
+    const outcome = onLevelPassed(saveRef.current, {
+      subjectId: result.subjectId,
+      levelId: result.levelId,
+      stars: result.stars,
+      total: result.total,
+      right: result.correct,
+    });
+    saveRef.current = outcome.save;
+    setSave(outcome.save);
+    setLastNewPiece(outcome.newPiece);
+  }, [state.result]);
+
+  // 安卓返回键
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return undefined;
     const listener = NativeApp.addListener('backButton', () => {
       if (screenRef.current === 'menu') NativeApp.exitApp();
-      else dispatch({ type: 'QUIT' });
+      else if (screenRef.current === 'subject-playing') dispatch({ type: 'QUIT_SUBJECT' });
+      else dispatch({ type: 'NAVIGATE', screen: 'menu' });
     });
     return () => { listener.then((l) => l.remove()); };
   }, []);
 
-  const updateQuestionCount = (count) => { setQuestionCount(count); writeJSON('numberOfQuestions', count); };
-  const updateRewards = (list) => { setCustomRewards(list); saveRewards(list); };
-  const updatePenalties = (list) => { setCustomPenalties(list); savePenalties(list); };
+  const go = useCallback((screen, subjectId) => dispatch({ type: 'NAVIGATE', screen, subjectId }), []);
+
+  const startSubject = useCallback((subjectId, levelId) => {
+    const subject = getSubject(subjectId);
+    const level = findLevel(subjectId, levelId);
+    lastSubjectRef.current = { subjectId, levelId };
+    setLastNewPiece(false);
+    dispatch({
+      type: 'START_SUBJECT',
+      subjectId,
+      levelId,
+      levelName: level.name,
+      questions: level.questions,
+      now: Date.now(),
+    });
+  }, []);
+
+  const openParentGate = useCallback((action, couponId) => {
+    gateActionRef.current = { action, couponId };
+    setPinNotice(false);
+    setGateMode(hasPin() ? 'unlock' : 'setup');
+    dispatch({ type: 'NAVIGATE', screen: 'parent-gate' });
+  }, []);
+
+  const handleGateSuccess = useCallback(() => {
+    const action = gateActionRef.current;
+    gateActionRef.current = null;
+    if (action?.action === 'cash') setSave((prev) => confirmCash(prev));
+    else if (action?.action === 'coupon') setSave((prev) => confirmCoupon(prev, action.couponId));
+    else if (action?.action === 'settings') setPinNotice(true);
+    dispatch({ type: 'NAVIGATE', screen: action?.action === 'settings' ? 'settings' : 'reward' });
+  }, []);
+
+  const handleGateBack = useCallback(() => {
+    const action = gateActionRef.current;
+    gateActionRef.current = null;
+    dispatch({ type: 'NAVIGATE', screen: action?.action === 'settings' ? 'menu' : 'reward' });
+  }, []);
+
+  const handleReset = useCallback(() => {
+    const fresh = resetSave();
+    saveRef.current = fresh;
+    setSave(fresh);
+    setPinNotice(true);
+  }, []);
 
   const renderScreen = () => {
     switch (state.screen) {
-      case 'duo-setup':
+      case 'subject-map':
         return (
-          <DuoSetupScreen
-            initialPlayers={duoPlayers}
-            onBack={goMenu}
-            onStart={(players) => { setDuoPlayers(players); start('duo', players); }}
+          <SubjectMapScreen
+            subject={getSubject(state.subjectId)}
+            records={save.progress.stars}
+            onBack={() => go('menu')}
+            onStart={startSubject}
           />
         );
-      case 'playing':
-        return <PlayingScreen game={state.game} onSubmit={(value) => dispatch({ type: 'SUBMIT', value, now: Date.now() })} onQuit={() => dispatch({ type: 'QUIT' })} />;
-      case 'handover':
-        return <HandoverScreen game={state.game} onReady={() => dispatch({ type: 'HANDOVER_DONE', now: Date.now() })} onQuit={() => dispatch({ type: 'QUIT' })} />;
-      case 'result':
-        return <ResultScreen result={state.result} onMenu={goMenu} onAgain={() => start(lastStart.mode, lastStart.players)} />;
+      case 'subject-playing':
+        return (
+          <SubjectPlayingScreen
+            game={state.game}
+            onSubmit={(value) => dispatch({ type: 'ANSWER_SUBJECT', value })}
+            onQuit={() => dispatch({ type: 'QUIT_SUBJECT' })}
+          />
+        );
+      case 'subject-result':
+        return (
+          <SubjectResultScreen
+            result={state.result}
+            newPiece={lastNewPiece}
+            onAgain={() => startSubject(lastSubjectRef.current.subjectId, lastSubjectRef.current.levelId)}
+            onMap={() => go('subject-map', state.result.subjectId)}
+            onPuzzle={() => go('puzzle')}
+          />
+        );
+      case 'puzzle':
+        return (
+          <PuzzleScreen
+            save={save}
+            onBack={() => go('menu')}
+            onPlaced={(subjectId) => setSave((prev) => markPiecePlaced(prev, subjectId))}
+            onAssembled={() => setSave((prev) => issueCoupon(prev))}
+            onToRewards={() => go('reward')}
+          />
+        );
+      case 'reward':
+        return (
+          <RewardScreen
+            save={save}
+            onBack={() => go('menu')}
+            onPuzzle={() => go('puzzle')}
+            onConfirmCash={() => openParentGate('cash')}
+            onConfirmCoupon={(couponId) => openParentGate('coupon', couponId)}
+          />
+        );
       case 'parent-gate':
         return (
           <ParentGateScreen
             key={gateMode}
             mode={gateMode === 'unlock' ? 'unlock' : 'setup'}
-            onBack={() => dispatch({ type: 'NAVIGATE', screen: gateMode === 'change' ? 'settings' : 'menu' })}
-            onSuccess={(pinSaved) => { setPinNotice(pinSaved); dispatch({ type: 'NAVIGATE', screen: 'settings' }); }}
+            onBack={handleGateBack}
+            onSuccess={handleGateSuccess}
           />
         );
       case 'settings':
         return (
           <SettingsScreen
             pinNotice={pinNotice}
-            onChangePin={() => { setGateMode('change'); dispatch({ type: 'NAVIGATE', screen: 'parent-gate' }); }}
-            questionCount={questionCount}
-            onQuestionCount={updateQuestionCount}
-            rewards={rewards}
-            onRewards={updateRewards}
-            penalties={penalties}
-            onPenalties={updatePenalties}
-            onResetContent={() => { updateRewards(null); updatePenalties(null); }}
-            onResetRecords={() => { clearRecords(); setRecords({}); }}
-            onBack={goMenu}
+            onChangePin={() => openParentGate('settings')}
+            onReset={handleReset}
+            onBack={() => go('menu')}
           />
         );
       default:
         return (
           <MenuScreen
-            records={records}
-            onStart={(level) => start('solo', [{ name: '', level }])}
-            onDuo={() => dispatch({ type: 'NAVIGATE', screen: 'duo-setup' })}
-            onSettings={() => { setPinNotice(false); setGateMode(hasPin() ? 'unlock' : 'setup'); dispatch({ type: 'NAVIGATE', screen: 'parent-gate' }); }}
-            onInstall={installPrompt ? async () => { installPrompt.prompt(); await installPrompt.userChoice; setInstallPrompt(null); } : null}
+            save={save}
+            records={save.progress.stars}
+            onSubject={(subjectId) => go('subject-map', subjectId)}
+            onPuzzle={() => go('puzzle')}
+            onReward={() => go('reward')}
+            onSettings={() => openParentGate('settings')}
+            onInstall={installPrompt ? async () => {
+              installPrompt.prompt();
+              await installPrompt.userChoice;
+              setInstallPrompt(null);
+            } : null}
           />
         );
     }
   };
 
-  const fullHeight = ['playing', 'handover', 'result', 'parent-gate'].includes(state.screen);
+  const tall = ['subject-playing', 'subject-result', 'puzzle', 'reward', 'parent-gate', 'settings'].includes(state.screen);
 
   return (
     <div className="relative h-full">
-      <Background lite={lite} />
+      <Background />
       <div className="safe-area-padding relative flex h-full items-stretch justify-center sm:items-center">
         <main
-          className={`flex w-full max-w-md flex-col rounded-[2rem] bg-white p-5 shadow-2xl shadow-purple-900/30 ${
-            fullHeight ? 'h-full overflow-y-auto sm:h-[min(100%,52rem)]' : 'max-h-full overflow-y-auto overscroll-contain'
+          className={`flex w-full max-w-md flex-col rounded-[2rem] bg-white p-5 shadow-2xl shadow-orange-900/20 ${
+            tall ? 'h-full overflow-y-auto sm:h-[min(100%,52rem)]' : 'max-h-full overflow-y-auto overscroll-contain'
           }`}
         >
           {renderScreen()}

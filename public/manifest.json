@@ -1,7 +1,7 @@
 {
-  "name": "Math4Kids",
-  "short_name": "Math4Kids",
-  "description": "Mental math for kids – Kopfrechnen für Kinder",
+  "name": "落魄公主爱烧烤",
+  "short_name": "落魄公主",
+  "description": "二年级本地离线四科闯关游戏：语文、数学、英语、百科，集齐拼图兑换烧烤",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

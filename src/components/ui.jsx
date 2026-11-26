@@ -57,7 +57,7 @@ export function LanguageToggle() {
   );
 }
 
-const SYMBOLS = ['+', '−', '×', '÷', '=', '★'];
+const SYMBOLS = ['🍢', '📖', '⭐', '🔢', '🧩', '👑'];
 export const Background = memo(function Background({ lite }) {
   const items = useMemo(() => (lite ? [] : Array.from({ length: 10 }, (_, i) => ({
     symbol: SYMBOLS[i % SYMBOLS.length],
@@ -68,12 +68,12 @@ export const Background = memo(function Background({ lite }) {
   }))), [lite]);
 
   return (
-    <div className="pointer-events-none fixed inset-0 overflow-hidden bg-gradient-to-br from-brand-purple via-brand-pink to-brand-blue">
+    <div className="pointer-events-none fixed inset-0 overflow-hidden bg-gradient-to-br from-orange-200 via-rose-200 to-amber-100">
       {items.map((it, i) => (
         <span
           key={i}
-          className="absolute animate-drift font-black text-white/15"
-          style={{ left: `${it.left}%`, top: `${it.top}%`, fontSize: `${it.size}rem`, animationDelay: `${it.delay}s` }}
+          className="absolute animate-drift opacity-25"
+          style={{ left: `${it.left}%`, top: `${it.top}%`, fontSize: `${it.size + 0.5}rem`, animationDelay: `${it.delay}s` }}
         >
           {it.symbol}
         </span>

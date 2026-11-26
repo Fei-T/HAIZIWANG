@@ -1,19 +1,23 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import en from './en.js';
 import de from './de.js';
+import zh from './zh.js';
 import { readJSON, writeJSON } from '../game/storage.js';
 
-const DICTIONARIES = { en, de };
+const DICTIONARIES = { en, de, zh };
 export const LANGUAGES = [
-  { code: 'de', label: 'Deutsch' },
+  { code: 'zh', label: '中文' },
   { code: 'en', label: 'English' },
+  { code: 'de', label: 'Deutsch' },
 ];
 
 export const detectLanguage = () => {
   const stored = readJSON('language', null);
   if (stored && DICTIONARIES[stored]) return stored;
-  const preferred = navigator.languages?.[0] || navigator.language || 'en';
-  return preferred.toLowerCase().startsWith('de') ? 'de' : 'en';
+  const preferred = navigator.languages?.[0] || navigator.language || 'zh';
+  if (preferred.toLowerCase().startsWith('de')) return 'de';
+  if (preferred.toLowerCase().startsWith('en')) return 'en';
+  return 'zh';
 };
 
 export const translate = (lang, key, vars = {}) => {

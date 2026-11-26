@@ -1,6 +1,6 @@
 {
-  "appId": "de.math4kids.app",
-  "appName": "Math4Kids",
+  "appId": "cn.local.luopo.princess.bbq",
+  "appName": "落魄公主爱烧烤",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "server": {

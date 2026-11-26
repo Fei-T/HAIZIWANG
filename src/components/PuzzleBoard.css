@@ -1,0 +1,10 @@
+.bbq-piece {
+  background-image: url('../assets/bbq.svg');
+  background-size: 200% 200%;
+  background-repeat: no-repeat;
+}
+
+.bbq-pos-tl { background-position: 0% 0%; }
+.bbq-pos-tr { background-position: 100% 0%; }
+.bbq-pos-bl { background-position: 0% 100%; }
+.bbq-pos-br { background-position: 100% 100%; }

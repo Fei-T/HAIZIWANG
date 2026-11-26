@@ -1,7 +1,7 @@
 // Paths are relative to this file, so the app works both at the domain root
-// (Capacitor: https://localhost/) and in a subfolder (GitHub Pages: /Math4Kids/).
+// (Capacitor: https://localhost/) and in a subfolder.
 // Bump CACHE_NAME whenever the pre-cached files change.
-const CACHE_NAME = 'mental-math-v2';
+const CACHE_NAME = 'haiziwang-v1';
 const scopeUrl = (path) => new URL(path, self.registration.scope).href;
 const urlsToCache = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
